@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 from ofdm_diffusion.channel import ChannelConfig, WirelessChannel
 from ofdm_diffusion.ofdm import OFDMConfig, OFDMReceiver, OFDMTransmitter, ber, qam_constellation
@@ -34,6 +39,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def try_load_diffusion(ckpt_ch: Optional[str], ckpt_dn: Optional[str], steps: int, device: str):
+    if ckpt_ch is None and ckpt_dn is None:
+        return None, None
+    if ckpt_ch is not None and not Path(ckpt_ch).exists():
+        print(f"Diffusion channel checkpoint not found: {ckpt_ch}. Running without diffusion channel estimator.")
+        ckpt_ch = None
+    if ckpt_dn is not None and not Path(ckpt_dn).exists():
+        print(f"Diffusion denoiser checkpoint not found: {ckpt_dn}. Running without diffusion denoiser.")
+        ckpt_dn = None
     if ckpt_ch is None and ckpt_dn is None:
         return None, None
     try:

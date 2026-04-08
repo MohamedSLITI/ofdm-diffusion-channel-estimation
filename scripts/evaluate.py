@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
 import time
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 from ofdm_diffusion.channel import ChannelConfig, WirelessChannel
 from ofdm_diffusion.ofdm import OFDMConfig, OFDMReceiver, OFDMTransmitter, ber, qam_hard_indices
@@ -39,6 +44,9 @@ def try_load_diffusion_channel_estimator(
 ):
     if ckpt_path is None:
         return None
+    if not Path(ckpt_path).exists():
+        print(f"Diffusion channel checkpoint not found: {ckpt_path}. Running baselines only for channel estimation.")
+        return None
     try:
         import torch
 
@@ -61,6 +69,9 @@ def try_load_diffusion_symbol_denoiser(
     ckpt_path: Optional[str], steps: int, device: str
 ):
     if ckpt_path is None:
+        return None
+    if not Path(ckpt_path).exists():
+        print(f"Diffusion denoiser checkpoint not found: {ckpt_path}. Running without diffusion denoiser.")
         return None
     try:
         import torch

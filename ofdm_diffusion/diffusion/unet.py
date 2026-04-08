@@ -31,15 +31,22 @@ def timestep_embedding(t: torch.Tensor, dim: int, max_period: int = 10_000) -> t
     return emb
 
 
+def _num_groups(channels: int, max_groups: int = 8) -> int:
+    g = min(int(max_groups), int(channels))
+    while g > 1 and channels % g != 0:
+        g -= 1
+    return g
+
+
 class ResBlock(nn.Module):
     def __init__(self, in_ch: int, out_ch: int, time_ch: int, dropout: float = 0.0):
         super().__init__()
         self.in_ch = in_ch
         self.out_ch = out_ch
-        self.norm1 = nn.GroupNorm(8, in_ch)
+        self.norm1 = nn.GroupNorm(_num_groups(in_ch), in_ch)
         self.conv1 = nn.Conv2d(in_ch, out_ch, kernel_size=3, padding=1)
         self.time_proj = nn.Linear(time_ch, out_ch)
-        self.norm2 = nn.GroupNorm(8, out_ch)
+        self.norm2 = nn.GroupNorm(_num_groups(out_ch), out_ch)
         self.dropout = nn.Dropout(dropout)
         self.conv2 = nn.Conv2d(out_ch, out_ch, kernel_size=3, padding=1)
         self.skip = nn.Identity() if in_ch == out_ch else nn.Conv2d(in_ch, out_ch, kernel_size=1)
@@ -56,7 +63,7 @@ class AttentionBlock(nn.Module):
         super().__init__()
         if channels % num_heads != 0:
             raise ValueError("channels must be divisible by num_heads.")
-        self.norm = nn.GroupNorm(8, channels)
+        self.norm = nn.GroupNorm(_num_groups(channels), channels)
         self.qkv = nn.Conv1d(channels, channels * 3, kernel_size=1)
         self.proj = nn.Conv1d(channels, channels, kernel_size=1)
         self.num_heads = num_heads
@@ -103,7 +110,6 @@ class ConditionalUNet2D(nn.Module):
 
         downs = []
         ch = cfg.base_channels
-        self.skip_channels = []
         for level, mult in enumerate(cfg.channel_mults):
             out_ch = cfg.base_channels * mult
             for _ in range(cfg.num_res_blocks):
@@ -111,9 +117,8 @@ class ConditionalUNet2D(nn.Module):
                 ch = out_ch
                 if level in cfg.attention_at:
                     downs.append(AttentionBlock(ch))
-            self.skip_channels.append(ch)
             if level != len(cfg.channel_mults) - 1:
-                downs.append(nn.Conv2d(ch, ch, kernel_size=3, stride=2, padding=1))
+                downs.append(nn.Conv2d(ch, ch, kernel_size=(3, 4), stride=(1, 2), padding=(1, 1)))
         self.down = nn.ModuleList(downs)
 
         self.mid = nn.ModuleList(
@@ -127,17 +132,16 @@ class ConditionalUNet2D(nn.Module):
         ups = []
         for level, mult in reversed(list(enumerate(cfg.channel_mults))):
             out_ch = cfg.base_channels * mult
-            for _ in range(cfg.num_res_blocks + 1):
-                skip_ch = self.skip_channels[level]
-                ups.append(ResBlock(ch + skip_ch, out_ch, cfg.time_embed_dim, dropout=cfg.dropout))
+            for _ in range(cfg.num_res_blocks):
+                ups.append(ResBlock(ch + out_ch, out_ch, cfg.time_embed_dim, dropout=cfg.dropout))
                 ch = out_ch
                 if level in cfg.attention_at:
                     ups.append(AttentionBlock(ch))
             if level != 0:
-                ups.append(nn.ConvTranspose2d(ch, ch, kernel_size=4, stride=2, padding=1))
+                ups.append(nn.ConvTranspose2d(ch, ch, kernel_size=(3, 4), stride=(1, 2), padding=(1, 1)))
         self.up = nn.ModuleList(ups)
 
-        self.out_norm = nn.GroupNorm(8, ch)
+        self.out_norm = nn.GroupNorm(_num_groups(ch), ch)
         self.out_conv = nn.Conv2d(ch, cfg.out_channels, kernel_size=3, padding=1)
 
     def forward(self, x: torch.Tensor, t: torch.Tensor, cond: Optional[torch.Tensor] = None) -> torch.Tensor:
@@ -156,7 +160,6 @@ class ConditionalUNet2D(nn.Module):
                 h = layer(h)
             else:
                 h = layer(h)
-                hs.append(h)
 
         for layer in self.mid:
             if isinstance(layer, ResBlock):
